@@ -459,20 +459,36 @@ export default function App() {
     weekB: cloneTrainingPlan(activeTrainingPlan),
   };
   const getPlanForDate = (date: Date): Record<number, TrainingDay> => {
-    const dayIndex = date.getDay();
-    if (rotationModeForDay(weeklyRotation, dayIndex) !== 'alternating') return activeTrainingPlan;
+    const plan = { ...activeTrainingPlan };
     const anchorDate = new Date(`${weeklyRotation.anchorWeekStart}T12:00:00`);
     const weekOffset = Math.round((startOfWeek(date).getTime() - startOfWeek(anchorDate).getTime()) / (7 * 24 * 60 * 60 * 1000));
-    return ((weekOffset % 2) + 2) % 2 === 0 ? activeTrainingPlan : weeklyRotation.weekB;
+    const isWeekB = ((weekOffset % 2) + 2) % 2 === 1;
+    if (!isWeekB) return plan;
+
+    for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
+      if (rotationModeForDay(weeklyRotation, dayIndex) !== 'alternating') continue;
+      if (weeklyRotation.weekB[dayIndex]) plan[dayIndex] = weeklyRotation.weekB[dayIndex];
+      else delete plan[dayIndex];
+    }
+    return plan;
   };
   const getPlanForProfileDate = (id: string, date: Date): Record<number, TrainingDay> => {
     const planA = trainingPlansByProfile[id] ?? trainingDays;
     const rotation = weeklyRotationsByProfile[id];
-    const dayIndex = date.getDay();
-    if (rotationModeForDay(rotation, dayIndex) !== 'alternating') return planA;
-    const anchorDate = new Date(`${rotation?.anchorWeekStart ?? localDateKey(startOfWeek(todayDate))}T12:00:00`);
+    if (!rotation) return planA;
+
+    const plan = { ...planA };
+    const anchorDate = new Date(`${rotation.anchorWeekStart}T12:00:00`);
     const weekOffset = Math.round((startOfWeek(date).getTime() - startOfWeek(anchorDate).getTime()) / (7 * 24 * 60 * 60 * 1000));
-    return ((weekOffset % 2) + 2) % 2 === 0 ? planA : (rotation?.weekB ?? planA);
+    const isWeekB = ((weekOffset % 2) + 2) % 2 === 1;
+    if (!isWeekB) return plan;
+
+    for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
+      if (rotationModeForDay(rotation, dayIndex) !== 'alternating') continue;
+      if (rotation.weekB[dayIndex]) plan[dayIndex] = rotation.weekB[dayIndex];
+      else delete plan[dayIndex];
+    }
+    return plan;
   };
   const getWeekPlan = (weekStart: Date): Record<number, TrainingDay> => {
     const plan: Record<number, TrainingDay> = {};
