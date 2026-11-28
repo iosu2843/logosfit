@@ -39,6 +39,7 @@ const asset = (path: string) => `${import.meta.env.BASE_URL}${path.replace(/^\//
 
 type CalendarExercise = { name: string; group: MuscleGroup; equipment?: EquipmentType; kind?: ActivityKind };
 type TrainingDay = { name: string; type: string; exercises: CalendarExercise[] };
+type RoutineClipboard = { day: TrainingDay; sourceDayIndex: number; sourceWeek: 'A' | 'B' | null };
 type WeeklyRotation = { mode: 'fixed' | 'alternating'; dayModes?: Record<number, 'fixed' | 'alternating'>; anchorWeekStart: string; weekB: Record<number, TrainingDay> };
 
 function rotationModeForDay(rotation: WeeklyRotation | undefined, dayIndex: number): 'fixed' | 'alternating' {
@@ -424,6 +425,7 @@ export default function App() {
   const [workoutLogByProfile, setWorkoutLogByProfile] = useState(readWorkoutLogByProfile);
   const [editorDayIndex, setEditorDayIndex] = useState(1);
   const [editorPlanWeek, setEditorPlanWeek] = useState<'A' | 'B'>('A');
+  const [routineClipboard, setRoutineClipboard] = useState<RoutineClipboard | null>(null);
   const [muscleFilter, setMuscleFilter] = useState<MuscleGroup | 'Todos'>('Todos');
   const [equipmentFilter, setEquipmentFilter] = useState<EquipmentType | 'Todos'>('Todos');
   const [librarySearch, setLibrarySearch] = useState('');
@@ -1051,18 +1053,26 @@ export default function App() {
     saveTrainingDay(editorDayIndex, editorDay?.exercises ?? [], type);
   };
 
-  const copyRoutineToDay = (targetDayIndex: number) => {
-    const source = editorDay;
-    if (!source?.exercises.length) return;
-    const nextPlan = { ...editorTrainingPlan };
-    nextPlan[targetDayIndex] = {
-      name: weekdayNames[targetDayIndex],
-      type: source.type,
-      exercises: source.exercises.map((exercise) => ({ ...exercise })),
-    };
-    saveEditorPlan(nextPlan);
-    updateGam((current) => withDate(current, 'routineEdits', gamToday));
-    setEditorDayIndex(targetDayIndex);
+  const copyRoutineToClipboard = () => {
+    if (!editorDay) return;
+    setRoutineClipboard({
+      day: {
+        name: editorDay.name,
+        type: editorDay.type,
+        exercises: editorDay.exercises.map((exercise) => ({ ...exercise })),
+      },
+      sourceDayIndex: editorDayIndex,
+      sourceWeek: editorDayRotationMode === 'alternating' ? editorPlanWeek : null,
+    });
+  };
+
+  const pasteRoutineFromClipboard = () => {
+    if (!routineClipboard) return;
+    saveTrainingDay(
+      editorDayIndex,
+      routineClipboard.day.exercises.map((exercise) => ({ ...exercise })),
+      routineClipboard.day.type,
+    );
   };
 
   const addLibraryExercise = (exercise: LibraryExercise) => {
@@ -1764,18 +1774,17 @@ export default function App() {
                   {dayTypeOptions.map((type) => <option key={type} value={type}>{type}</option>)}
                 </select>
               </label>
-              <label className="editor-day-field">
-                <span>Copiar rutina a</span>
-                <select
-                  aria-label="Copiar la rutina de este día a otro"
-                  disabled={!editorDay?.exercises.length}
-                  value=""
-                  onChange={(event) => { if (event.target.value) copyRoutineToDay(Number(event.target.value)); }}
-                >
-                  <option value="">Elegir día…</option>
-                  {editorDays.filter((day) => day.index !== editorDayIndex).map((day) => <option key={day.index} value={day.index}>{day.name}</option>)}
-                </select>
-              </label>
+              <div className="routine-clipboard-controls">
+                <div className="routine-clipboard-buttons">
+                  <button className="ghost-btn" type="button" disabled={!editorDay} onClick={copyRoutineToClipboard}>Copiar rutina</button>
+                  <button className="ghost-btn" type="button" disabled={!routineClipboard} onClick={pasteRoutineFromClipboard}>Pegar rutina</button>
+                </div>
+                <span className="routine-clipboard-status" aria-live="polite">
+                  {routineClipboard
+                    ? `Portapapeles: ${weekdayNames[routineClipboard.sourceDayIndex]}${routineClipboard.sourceWeek ? ` · Semana ${routineClipboard.sourceWeek}` : ''}`
+                    : 'Portapapeles vacío'}
+                </span>
+              </div>
               <p>Los cambios se guardan para {activeProfile?.name ?? 'este dispositivo'} y se reflejan en el calendario.</p>
             </div>
 

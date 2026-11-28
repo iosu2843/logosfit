@@ -1636,6 +1636,28 @@ h1, h2, h3, p {
   cursor: not-allowed;
 }
 
+.routine-clipboard-controls {
+  display: grid;
+  min-width: 230px;
+  gap: 7px;
+}
+
+.routine-clipboard-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.routine-clipboard-buttons .ghost-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.routine-clipboard-status {
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 0.7rem;
+}
+
 .weekly-plan-switch {
   display: flex;
   align-items: center;
@@ -2519,6 +2541,10 @@ h1, h2, h3, p {
 
   .exercise-editor-toolbar > p {
     text-align: left;
+  }
+
+  .routine-clipboard-controls {
+    width: 100%;
   }
 
   .weekly-plan-switch {
