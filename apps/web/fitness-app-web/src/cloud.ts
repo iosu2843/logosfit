@@ -166,7 +166,7 @@ export async function restoreCloudBackup(backupId: number): Promise<void> {
   emit('synced');
 }
 
-export async function syncNow(): Promise<SyncResult> {
+export async function syncNow(options: { preferRemote?: boolean } = {}): Promise<SyncResult> {
   if (!client) return 'unchanged';
   const userId = await currentUserId();
   if (!userId) return 'unchanged';
@@ -181,7 +181,10 @@ export async function syncNow(): Promise<SyncResult> {
     const localUpdatedAt = readUpdatedAt();
     let result: SyncResult = 'unchanged';
 
-    if (remote && remote.updatedAt > localUpdatedAt) {
+    if (options.preferRemote && remote) {
+      applySnapshot(remote);
+      result = 'pulled';
+    } else if (remote && remote.updatedAt > localUpdatedAt) {
       const additiveStateKeys = ['fitness-custom-exercises-by-profile', 'fitness-weekly-rotation-by-profile'];
       const keepLocalNewState = additiveStateKeys.some((key) => localStorage.getItem(key) !== null && !(key in remote.items));
       applySnapshot(remote);

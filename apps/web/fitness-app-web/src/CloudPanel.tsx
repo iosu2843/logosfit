@@ -223,7 +223,7 @@ export default function CloudPanel() {
         setPassword('');
         setNeedsExistingAccountLogin(false);
       }
-      const result = await syncNow();
+      const result = await syncNow({ preferRemote: true });
       setExistingAccountPrompt(false);
       await refreshBackups();
       if (result === 'pulled') window.location.reload();
