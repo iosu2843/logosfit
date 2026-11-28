@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   getCloudSession,
   isCloudConfigured,
+  createCloudBackup,
   listCloudBackups,
   onSyncStatus,
   restoreCloudBackup,
@@ -111,6 +112,9 @@ export default function CloudPanel() {
   const [status, setStatus] = useState<SyncStatus>(isCloudConfigured ? 'signed-out' : 'disabled');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [savingBackup, setSavingBackup] = useState(false);
+  const [existingAccountPrompt, setExistingAccountPrompt] = useState(false);
+  const [needsExistingAccountLogin, setNeedsExistingAccountLogin] = useState(false);
   const [backups, setBackups] = useState<CloudBackup[]>([]);
   const [loadingBackups, setLoadingBackups] = useState(false);
   const [restoreCandidate, setRestoreCandidate] = useState<number | null>(null);
@@ -166,7 +170,21 @@ export default function CloudPanel() {
     try {
       if (mode === 'signin') {
         await signInWithPassword(email.trim(), password);
-      } else if ((await signUpWithPassword(email.trim(), password)) === 'confirm-email') {
+        setSessionEmail(email.trim());
+        setPassword('');
+        setNeedsExistingAccountLogin(false);
+        setExistingAccountPrompt(true);
+        setStatus('syncing');
+        return;
+      }
+      const signupResult = await signUpWithPassword(email.trim(), password);
+      if (signupResult === 'existing-account') {
+        setNeedsExistingAccountLogin(true);
+        setExistingAccountPrompt(true);
+        setMessage('');
+        return;
+      }
+      if (signupResult === 'confirm-email') {
         setMessage('Cuenta creada. Confirma tu correo y vuelve a iniciar sesión.');
         return;
       }
@@ -176,6 +194,60 @@ export default function CloudPanel() {
       await refreshBackups();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'No se pudo iniciar sesión');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveManualBackup = async () => {
+    setSavingBackup(true);
+    setMessage('');
+    try {
+      const saved = await createCloudBackup();
+      setBackups(await listCloudBackups());
+      setMessage(`Copia guardada correctamente: ${formatBackupDate(saved.createdAt)}.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'No se pudo guardar la copia.');
+    } finally {
+      setSavingBackup(false);
+    }
+  };
+
+  const continueWithExistingAccount = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      if (needsExistingAccountLogin) {
+        await signInWithPassword(email.trim(), password);
+        setSessionEmail(email.trim());
+        setPassword('');
+        setNeedsExistingAccountLogin(false);
+      }
+      const result = await syncNow();
+      setExistingAccountPrompt(false);
+      await refreshBackups();
+      if (result === 'pulled') window.location.reload();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'No se pudo continuar con la cuenta existente.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelExistingAccount = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      if (sessionEmail) await signOutCloud();
+      setSessionEmail(null);
+      setPassword('');
+      setNeedsExistingAccountLogin(false);
+      setExistingAccountPrompt(false);
+      setStatus('signed-out');
+      setBackups([]);
+      setRestoreCandidate(null);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'No se pudo cerrar la sesión.');
     } finally {
       setBusy(false);
     }
@@ -208,7 +280,20 @@ export default function CloudPanel() {
         <h3>Cuenta en la nube</h3>
         <span className={`cloud-status ${status}`}>{statusText[status]}</span>
       </div>
-      {sessionEmail ? (
+      {existingAccountPrompt ? (
+        <div className="cloud-existing-account" role="dialog" aria-modal="true" aria-labelledby="cloud-existing-title">
+          <h4 id="cloud-existing-title">Ya existe una cuenta</h4>
+          <p>Este correo ya tiene una cuenta en Logosfit. ¿Quieres continuar con los datos guardados en esa cuenta?</p>
+          <div className="cloud-actions">
+            <button className="primary-btn" type="button" disabled={busy} onClick={() => void continueWithExistingAccount()}>
+              {busy ? 'Conectando…' : 'Sí, continuar con esos datos'}
+            </button>
+            <button className="ghost-btn" type="button" disabled={busy} onClick={() => void cancelExistingAccount()}>
+              Usar otro correo
+            </button>
+          </div>
+        </div>
+      ) : sessionEmail ? (
         <>
           <p className="cloud-note">Sesión iniciada como <strong>{sessionEmail}</strong>. Tus usuarios y cambios se guardan automáticamente y se sincronizan en cualquier dispositivo.</p>
           <div className="cloud-actions">
@@ -222,6 +307,10 @@ export default function CloudPanel() {
                 {loadingBackups ? 'Cargando…' : 'Actualizar'}
               </button>
             </div>
+            <button className="primary-btn" type="button" disabled={savingBackup || busy || restoringBackupId !== null} onClick={() => void saveManualBackup()}>
+              {savingBackup ? 'Guardando copia…' : 'Guardar copia ahora'}
+            </button>
+            <p className="cloud-note">Puedes crear una copia cuando quieras. Se guardarán como máximo las cinco versiones más recientes.</p>
             <p className="cloud-note">Cada versión incluye un resumen de sus datos. Al restaurarla, el estado actual se conservará como una copia anterior.</p>
             {loadingBackups && backups.length === 0 ? (
               <p className="cloud-note">Buscando copias guardadas…</p>

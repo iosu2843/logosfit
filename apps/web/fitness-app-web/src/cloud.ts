@@ -113,6 +113,28 @@ export async function listCloudBackups(): Promise<CloudBackup[]> {
   });
 }
 
+export async function createCloudBackup(): Promise<CloudBackup> {
+  if (!client) throw new Error('La nube no está configurada');
+  const userId = await currentUserId();
+  if (!userId) throw new Error('Inicia sesión para guardar una copia.');
+
+  await syncNow();
+  const snapshot = buildSnapshot();
+  const { data, error } = await client
+    .from('app_state_backups')
+    .insert({
+      user_id: userId,
+      data: snapshot,
+      source_updated_at: new Date().toISOString(),
+    })
+    .select('id, created_at, data')
+    .single();
+  if (error) throw error;
+  if (!isCloudSnapshot(data.data)) throw new Error('No se pudo validar la copia guardada.');
+
+  return { id: data.id, createdAt: data.created_at, data: data.data };
+}
+
 export async function restoreCloudBackup(backupId: number): Promise<void> {
   if (!client) throw new Error('La nube no está configurada');
   const userId = await currentUserId();
@@ -228,10 +250,14 @@ export async function signInWithPassword(email: string, password: string) {
   signedIn = true;
 }
 
-export async function signUpWithPassword(email: string, password: string): Promise<'signed-in' | 'confirm-email'> {
+export async function signUpWithPassword(email: string, password: string): Promise<'signed-in' | 'confirm-email' | 'existing-account'> {
   if (!client) throw new Error('La nube no está configurada');
   const { data, error } = await client.auth.signUp({ email, password });
-  if (error) throw error;
+  if (error) {
+    if (/already registered/i.test(error.message)) return 'existing-account';
+    throw error;
+  }
+  if (data.user?.identities?.length === 0) return 'existing-account';
   signedIn = Boolean(data.session);
   return data.session ? 'signed-in' : 'confirm-email';
 }
