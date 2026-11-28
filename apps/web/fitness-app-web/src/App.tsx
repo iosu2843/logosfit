@@ -39,7 +39,11 @@ const asset = (path: string) => `${import.meta.env.BASE_URL}${path.replace(/^\//
 
 type CalendarExercise = { name: string; group: MuscleGroup; equipment?: EquipmentType; kind?: ActivityKind };
 type TrainingDay = { name: string; type: string; exercises: CalendarExercise[] };
-type WeeklyRotation = { mode: 'fixed' | 'alternating'; anchorWeekStart: string; weekB: Record<number, TrainingDay> };
+type WeeklyRotation = { mode: 'fixed' | 'alternating'; dayModes?: Record<number, 'fixed' | 'alternating'>; anchorWeekStart: string; weekB: Record<number, TrainingDay> };
+
+function rotationModeForDay(rotation: WeeklyRotation | undefined, dayIndex: number): 'fixed' | 'alternating' {
+  return rotation?.dayModes?.[dayIndex] ?? rotation?.mode ?? 'fixed';
+}
 type ExerciseMetrics = { sets: number; reps: number; weight: number; level: number; duration: number; rest?: number };
 type ProgressPoint = { id: string; date: string; value: number };
 type ProfileProgressHistory = { bodyWeight: ProgressPoint[]; exerciseLoads: Record<string, ProgressPoint[]> };
@@ -455,7 +459,8 @@ export default function App() {
     weekB: cloneTrainingPlan(activeTrainingPlan),
   };
   const getPlanForDate = (date: Date): Record<number, TrainingDay> => {
-    if (weeklyRotation.mode !== 'alternating') return activeTrainingPlan;
+    const dayIndex = date.getDay();
+    if (rotationModeForDay(weeklyRotation, dayIndex) !== 'alternating') return activeTrainingPlan;
     const anchorDate = new Date(`${weeklyRotation.anchorWeekStart}T12:00:00`);
     const weekOffset = Math.round((startOfWeek(date).getTime() - startOfWeek(anchorDate).getTime()) / (7 * 24 * 60 * 60 * 1000));
     return ((weekOffset % 2) + 2) % 2 === 0 ? activeTrainingPlan : weeklyRotation.weekB;
@@ -463,10 +468,11 @@ export default function App() {
   const getPlanForProfileDate = (id: string, date: Date): Record<number, TrainingDay> => {
     const planA = trainingPlansByProfile[id] ?? trainingDays;
     const rotation = weeklyRotationsByProfile[id];
-    if (rotation?.mode !== 'alternating') return planA;
-    const anchorDate = new Date(`${rotation.anchorWeekStart}T12:00:00`);
+    const dayIndex = date.getDay();
+    if (rotationModeForDay(rotation, dayIndex) !== 'alternating') return planA;
+    const anchorDate = new Date(`${rotation?.anchorWeekStart ?? localDateKey(startOfWeek(todayDate))}T12:00:00`);
     const weekOffset = Math.round((startOfWeek(date).getTime() - startOfWeek(anchorDate).getTime()) / (7 * 24 * 60 * 60 * 1000));
-    return ((weekOffset % 2) + 2) % 2 === 0 ? planA : rotation.weekB;
+    return ((weekOffset % 2) + 2) % 2 === 0 ? planA : (rotation?.weekB ?? planA);
   };
   const getWeekPlan = (weekStart: Date): Record<number, TrainingDay> => {
     const plan: Record<number, TrainingDay> = {};
@@ -477,7 +483,10 @@ export default function App() {
     }
     return plan;
   };
-  const editorTrainingPlan = weeklyRotation.mode === 'alternating' && editorPlanWeek === 'B'
+  const editorDayRotationMode = rotationModeForDay(weeklyRotation, editorDayIndex);
+  const hasAlternatingDays = Array.from({ length: 7 }, (_, dayIndex) => rotationModeForDay(weeklyRotation, dayIndex))
+    .some((mode) => mode === 'alternating');
+  const editorTrainingPlan = editorDayRotationMode === 'alternating' && editorPlanWeek === 'B'
     ? weeklyRotation.weekB
     : activeTrainingPlan;
   const customExercises = customExercisesByProfile[profileScopeId] ?? [];
@@ -973,14 +982,21 @@ export default function App() {
     saveItem('fitness-weekly-rotation-by-profile', JSON.stringify(next));
   };
 
-  const changeRotationMode = (mode: WeeklyRotation['mode']) => {
+  const changeDayRotationMode = (dayIndex: number, mode: WeeklyRotation['mode']) => {
     const settings = savedWeeklyRotation ?? {
       mode: 'fixed' as const,
       anchorWeekStart: localDateKey(startOfWeek(todayDate)),
       weekB: cloneTrainingPlan(activeTrainingPlan),
     };
-    saveRotationSettings({ ...settings, mode, weekB: settings.weekB ?? cloneTrainingPlan(activeTrainingPlan) });
-    if (mode === 'fixed') setEditorPlanWeek('A');
+    const dayModes = Object.fromEntries(
+      Array.from({ length: 7 }, (_, index) => [index, rotationModeForDay(settings, index)]),
+    ) as Record<number, WeeklyRotation['mode']>;
+    const weekB = { ...(settings.weekB ?? cloneTrainingPlan(activeTrainingPlan)) };
+    if (mode === 'alternating' && !weekB[dayIndex] && activeTrainingPlan[dayIndex]) {
+      weekB[dayIndex] = activeTrainingPlan[dayIndex];
+    }
+    saveRotationSettings({ ...settings, dayModes: { ...dayModes, [dayIndex]: mode }, weekB });
+    setEditorPlanWeek('A');
   };
 
   const changeRotationStart = (dateValue: string) => {
@@ -990,7 +1006,7 @@ export default function App() {
   };
 
   const saveEditorPlan = (nextPlan: Record<number, TrainingDay>) => {
-    if (weeklyRotation.mode === 'alternating' && editorPlanWeek === 'B') {
+    if (editorDayRotationMode === 'alternating' && editorPlanWeek === 'B') {
       saveRotationSettings({ ...weeklyRotation, weekB: nextPlan });
       return;
     }
@@ -1707,14 +1723,7 @@ export default function App() {
             </header>
 
             <div className="exercise-editor-toolbar" style={{ background: theme.card }}>
-              <label className="editor-day-field">
-                <span>Tipo de rutina semanal</span>
-                <select aria-label="Tipo de rutina semanal" value={weeklyRotation.mode} onChange={(event) => changeRotationMode(event.target.value as WeeklyRotation['mode'])}>
-                  <option value="fixed">Fija · se repite cada semana</option>
-                  <option value="alternating">Alterna · semanas A y B</option>
-                </select>
-              </label>
-              {weeklyRotation.mode === 'alternating' && (
+              {hasAlternatingDays && (
                 <label className="editor-day-field rotation-start-field">
                   <span>Inicio de Semana A</span>
                   <input aria-label="Fecha de inicio de Semana A" type="date" value={weeklyRotation.anchorWeekStart} onChange={(event) => changeRotationStart(event.target.value)} />
@@ -1722,8 +1731,15 @@ export default function App() {
               )}
               <label className="editor-day-field">
                 <span>Día del plan</span>
-                <select aria-label="Día del plan a editar" value={editorDayIndex} onChange={(event) => setEditorDayIndex(Number(event.target.value))}>
+                <select aria-label="Día del plan a editar" value={editorDayIndex} onChange={(event) => { setEditorDayIndex(Number(event.target.value)); setEditorPlanWeek('A'); }}>
                   {editorDays.map((day) => <option key={day.index} value={day.index}>{day.name}</option>)}
+                </select>
+              </label>
+              <label className="editor-day-field">
+                <span>Tipo de rutina para este día</span>
+                <select aria-label="Tipo de rutina para este día" value={editorDayRotationMode} onChange={(event) => changeDayRotationMode(editorDayIndex, event.target.value as WeeklyRotation['mode'])}>
+                  <option value="fixed">Fija · se repite cada semana</option>
+                  <option value="alternating">Alterna · semanas A y B</option>
                 </select>
               </label>
               <label className="editor-day-field">
@@ -1747,13 +1763,13 @@ export default function App() {
               <p>Los cambios se guardan para {activeProfile?.name ?? 'este dispositivo'} y se reflejan en el calendario.</p>
             </div>
 
-            {weeklyRotation.mode === 'alternating' && (
+            {editorDayRotationMode === 'alternating' && (
               <div className="weekly-plan-switch">
                 <div className="weekly-plan-tabs" role="group" aria-label="Semana del plan a editar">
                   <button className={editorPlanWeek === 'A' ? 'selected' : ''} type="button" aria-pressed={editorPlanWeek === 'A'} onClick={() => setEditorPlanWeek('A')}>Semana A</button>
                   <button className={editorPlanWeek === 'B' ? 'selected' : ''} type="button" aria-pressed={editorPlanWeek === 'B'} onClick={() => setEditorPlanWeek('B')}>Semana B</button>
                 </div>
-                <p>Las rutinas se alternan automáticamente cada lunes a partir de la fecha de inicio.</p>
+                <p>Este día alterna entre las semanas A y B. Los demás días mantienen su propia configuración.</p>
               </div>
             )}
 
